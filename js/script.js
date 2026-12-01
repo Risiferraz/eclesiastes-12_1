@@ -206,49 +206,53 @@ function aplicaRotacaoSeNecessario(card) {
   card.style.removeProperty('-webkit-transform-origin')
 }
 
-function processaDropNoAlvo(alvoDrop) {
-  if (!dragged) {
+function processaDropNoAlvo(card, alvoDrop) {
+  if (!card || !card.isConnected) {
     return
   }
 
-  if (listaDeNumerosAleatoriosJaSorteados.length != quantidadeDeCards && !existeCardVisivelNoContainerPecas()) {
-    botaoDispenserCards.habilitaBotao()
+  if (gerenciadorDeAreaDeEspera.verificaSeCardVeioDaAreaDeEspera(card.id)) {
+    gerenciadorDeAreaDeEspera.removeCardDaAreaDeEspera(card.id)
   }
 
-  if (gerenciadorDeAreaDeEspera.verificaSeCardVeioDaAreaDeEspera(dragged.id)) {
-    gerenciadorDeAreaDeEspera.removeCardDaAreaDeEspera(dragged.id)
-  }
-
-  if (alvoDrop && dragged.id == gabaritoDeDropagem[alvoDrop.id]) {
-    dragged.parentNode.removeChild(dragged);
+  if (alvoDrop && card.id === gabaritoDeDropagem[alvoDrop.id]) {
+    card.remove()
     alvoDrop.style.opacity = "0"
-    dragged.style.opacity = "1";
     quantidadeDeCardsEncaixadosCorretamente++
     pontuacao.adicionaPontuacao()
     verificaFimDeJogo()
   }
   else {
-    dragged.style.display = "none"
     pontuacao.removePontuacao(1)
-    setTimeout(() => gerenciadorDeAreaDeEspera.incluiCardNaAreaDeEspera(dragged), 200)
+    gerenciadorDeAreaDeEspera.incluiCardNaAreaDeEspera(card)
+  }
+
+  if (listaDeNumerosAleatoriosJaSorteados.length < quantidadeDeCards && !existeCardVisivelNoContainerPecas()) {
+    botaoDispenserCards.habilitaBotao()
   }
 }
 
-document.addEventListener("dragend", event => {
-  dragged = event.target;
-  if (dragged) {
-    dragged.style.opacity = "1";
-  }
-
-  if (dragImageAtiva && dragImageAtiva.parentNode) {
-    dragImageAtiva.parentNode.removeChild(dragImageAtiva)
-  }
+function encerraArrasteNativo() {
+  dragged.style.opacity = "1"
+  dragged = null
+  dragImageAtiva?.remove()
   dragImageAtiva = null
-  // sorteiaCardDaVez()
-});
+}
+
+document.addEventListener("dragend", event => {
+  if (event.target === dragged) {
+    encerraArrasteNativo()
+  }
+})
   document.addEventListener("dragstart", event => { //ao iniciar o arrasto de um elemento
-    dragged = event.target;
-    aplicaRotacaoSeNecessario(dragged)
+    const card = event.target
+    if (activePointerDrag || !card.matches('.card')) {
+      event.preventDefault()
+      return
+    }
+    dragged = card
+    event.dataTransfer?.setData('text/plain', card.id)
+    aplicaRotacaoSeNecessario(card)
 
     if (deveCentralizarPivoNoMobile(dragged)) {
       dragged.style.setProperty('transform-origin', 'center center', 'important');
@@ -290,8 +294,8 @@ document.addEventListener("dragend", event => {
       document.getElementById("dispensercards").style.display = "flex" // ... exibe o botão "dispensercards"
     }
   setTimeout(() => { // depois de 0ms, define a opacidade do elemento arrastado para 0 (invisível)
-    if (dragged) {
-      dragged.style.opacity = "0";
+    if (dragged === card && card.isConnected) {
+      card.style.opacity = "0";
     }
   }, 0);
 });
@@ -344,124 +348,98 @@ function verificaSeAcabouOsCards() {
   }
 }
 
-document.addEventListener("drop", event => { 
-  event.preventDefault();  // impedir a ação padrão (default) e assim permitir dropagem para elementos dragaveis)
-  const alvoDrop = event.target && event.target.closest ? event.target.closest('.dropzone') : null
-  processaDropNoAlvo(alvoDrop)
-});
+document.addEventListener("drop", event => {
+  event.preventDefault()
+  if (dragged) {
+    const card = dragged
+    encerraArrasteNativo()
+    processaDropNoAlvo(card, event.target.closest('.dropzone'))
+  }
+})
 
-function ehPointerDeToque(event) { // para verificar se o evento de ponteiro é do tipo "touch" (toque na tela)
-  return event.pointerType === 'touch'
-}
+const tabuleiro = document.getElementById('jogo-em-andamento')
 
-document.addEventListener('pointerdown', (event) => { // garante que o restante do código dentro do pointerdown só seja executado quando a interação for feita com o dedo na tela (touchscreen).
-  if (!ehPointerDeToque(event)) {
+tabuleiro.addEventListener('pointerdown', event => {
+  if ((event.pointerType !== 'touch' && event.pointerType !== 'pen')
+      || !event.isPrimary || event.button !== 0 || activePointerDrag || dragged) {
     return
   }
 
-  const card = event.target.closest ? event.target.closest('.card') : null
-  if (!card || getComputedStyle(card).display === 'none') {
+  const card = event.target.closest('.card')
+  if (!card) {
     return
   }
 
   event.preventDefault()
-  dragged = card
-  aplicaRotacaoSeNecessario(card)
-
-  if (window.matchMedia('(max-width: 414px)').matches) {
-    document.getElementById('dispensercards').style.display = 'flex'
-  }
-
-  const rect = card.getBoundingClientRect()
-  const estiloComputadoCard = window.getComputedStyle(card)
-  const centralizaPivoNoToque = deveCentralizarPivoNoMobile(card)
-
-  if (centralizaPivoNoToque) {
-    card.style.setProperty('transform-origin', 'center center', 'important')
-    card.style.setProperty('-webkit-transform-origin', 'center center', 'important')
-    card.style.setProperty('transform', rotateCard, 'important')
-    card.style.setProperty('-webkit-transform', rotateCard, 'important')
-  }
-
+  tabuleiro.setPointerCapture(event.pointerId)
   activePointerDrag = {
+    card,
     pointerId: event.pointerId,
-    offsetX: centralizaPivoNoToque ? rect.width / 2 : event.clientX - rect.left,
-    offsetY: centralizaPivoNoToque ? rect.height / 2 : event.clientY - rect.top,
-    original: {
-      position: card.style.position,
-      left: card.style.left,
-      top: card.style.top,
-      width: card.style.width,
-      height: card.style.height,
-      zIndex: card.style.zIndex,
-      pointerEvents: card.style.pointerEvents,
-      opacity: card.style.opacity,
-      margin: card.style.margin
-    }
+    inicioX: event.clientX,
+    inicioY: event.clientY,
+    imagem: null
   }
+})
 
-  card.style.position = 'fixed'
-  if (centralizaPivoNoToque) {
-    card.style.left = `${event.clientX - (rect.width / 2)}px`
-    card.style.top = `${event.clientY - (rect.height / 2)}px`
-  }
-  else {
-    card.style.left = `${rect.left}px`
-    card.style.top = `${rect.top}px`
-  }
-  card.style.width = estiloComputadoCard.width
-  card.style.height = estiloComputadoCard.height
-  card.style.margin = '0'
-  card.style.zIndex = '9999'
-  card.style.pointerEvents = 'none'
-  card.style.opacity = '0.95'
-}, { passive: false })
-
-document.addEventListener('pointermove', (event) => {
-  if (!activePointerDrag || activePointerDrag.pointerId !== event.pointerId || !dragged) {
+tabuleiro.addEventListener('pointermove', event => {
+  const arraste = activePointerDrag
+  if (!arraste || arraste.pointerId !== event.pointerId) {
     return
   }
 
-  if (deveCentralizarPivoNoMobile(dragged)) {
-    dragged.style.setProperty('transform-origin', 'center center', 'important')
-    dragged.style.setProperty('-webkit-transform-origin', 'center center', 'important')
-    dragged.style.setProperty('transform', rotateCard, 'important')
-    dragged.style.setProperty('-webkit-transform', rotateCard, 'important')
+  if (!arraste.imagem) {
+    if (Math.hypot(event.clientX - arraste.inicioX, event.clientY - arraste.inicioY) < 5) {
+      return
+    }
+
+    const { card } = arraste
+    aplicaRotacaoSeNecessario(card)
+    if (mediaQueryMax414.matches) {
+      document.getElementById('dispensercards').style.display = 'flex'
+    }
+
+    const { left, top, width, height } = card.getBoundingClientRect()
+    const rotacionado = listaDeIdsParaRotacionar.includes(card.id)
+    const imagem = new Image()
+    imagem.src = card.currentSrc || card.src
+    imagem.alt = ''
+    imagem.className = 'card-em-arraste'
+    imagem.style.width = `${rotacionado ? height : width}px`
+    imagem.style.height = `${rotacionado ? width : height}px`
+    imagem.style.transform = rotacionado ? `translate(-50%, -50%) ${rotateCard}` : 'translate(-50%, -50%)'
+    document.body.append(imagem)
+
+    arraste.imagem = imagem
+    arraste.offsetX = left + width / 2 - arraste.inicioX
+    arraste.offsetY = top + height / 2 - arraste.inicioY
+    arraste.opacidade = card.style.opacity
+    card.style.opacity = '0'
   }
 
-  event.preventDefault()
-  dragged.style.left = `${event.clientX - activePointerDrag.offsetX}px`
-  dragged.style.top = `${event.clientY - activePointerDrag.offsetY}px`
-}, { passive: false })
+  arraste.imagem.style.left = `${event.clientX + arraste.offsetX}px`
+  arraste.imagem.style.top = `${event.clientY + arraste.offsetY}px`
+})
 
 function finalizaArrastePorToque(event) {
-  if (!activePointerDrag || activePointerDrag.pointerId !== event.pointerId || !dragged) {
+  const arraste = activePointerDrag
+  if (!arraste || arraste.pointerId !== event.pointerId) {
     return
-  }
-
-  event.preventDefault()
-  const elementoNoPonto = document.elementFromPoint(event.clientX, event.clientY)
-  const alvoDrop = elementoNoPonto && elementoNoPonto.closest ? elementoNoPonto.closest('.dropzone') : null
-  const cardArrastado = dragged
-
-  processaDropNoAlvo(alvoDrop)
-
-  if (cardArrastado && cardArrastado.isConnected) {
-    cardArrastado.style.position = activePointerDrag.original.position
-    cardArrastado.style.left = activePointerDrag.original.left
-    cardArrastado.style.top = activePointerDrag.original.top
-    cardArrastado.style.width = activePointerDrag.original.width
-    cardArrastado.style.height = activePointerDrag.original.height
-    cardArrastado.style.zIndex = activePointerDrag.original.zIndex
-    cardArrastado.style.pointerEvents = activePointerDrag.original.pointerEvents
-    cardArrastado.style.margin = activePointerDrag.original.margin
-    cardArrastado.style.opacity = '1'
   }
 
   activePointerDrag = null
+  if (!arraste.imagem) {
+    return
+  }
+
+  arraste.imagem.remove()
+  arraste.card.style.opacity = arraste.opacidade
+
+  if (event.type === 'pointerup') {
+    const alvo = document.elementFromPoint(event.clientX, event.clientY)
+    processaDropNoAlvo(arraste.card, alvo?.closest('.dropzone'))
+  }
 }
 
-document.addEventListener('pointerup', finalizaArrastePorToque, { passive: false })
-document.addEventListener('pointercancel', finalizaArrastePorToque, { passive: false })
-
-
+tabuleiro.addEventListener('pointerup', finalizaArrastePorToque)
+tabuleiro.addEventListener('pointercancel', finalizaArrastePorToque)
+tabuleiro.addEventListener('lostpointercapture', finalizaArrastePorToque)
